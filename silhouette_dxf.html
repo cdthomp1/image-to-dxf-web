@@ -1,0 +1,1586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SILHOUETTE.DXF — Image to CNC Profile</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Bebas+Neue&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0e14;
+    --panel: #0f141c;
+    --panel-2: #141a24;
+    --line: #1f2a3a;
+    --line-bright: #2d3f56;
+    --ink: #c4d3e8;
+    --ink-dim: #6b7c93;
+    --accent: #00d4ff;
+    --accent-dim: #0088a8;
+    --warning: #ff9d3a;
+    --error: #ff5566;
+    --ok: #4cd987;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  body {
+    background-image:
+      linear-gradient(rgba(0, 212, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 212, 255, 0.02) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  header {
+    border-bottom: 1px solid var(--line);
+    padding: 18px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    background: linear-gradient(180deg, rgba(0, 212, 255, 0.03), transparent);
+  }
+  header h1 {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 28px;
+    letter-spacing: 3px;
+    font-weight: 400;
+  }
+  header h1 .accent { color: var(--accent); }
+  header .meta {
+    color: var(--ink-dim);
+    font-size: 11px;
+    letter-spacing: 1px;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 320px 1fr 320px;
+    gap: 0;
+    min-height: calc(100vh - 65px);
+  }
+  .panel {
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    padding: 20px;
+    overflow-y: auto;
+  }
+  .panel:last-child {
+    border-right: none;
+    border-left: 1px solid var(--line);
+  }
+  .canvas-area {
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .canvas-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+  }
+  .canvas-tabs button {
+    background: none;
+    border: none;
+    border-right: 1px solid var(--line);
+    color: var(--ink-dim);
+    font-family: inherit;
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    padding: 12px 20px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.15s;
+  }
+  .canvas-tabs button:hover { color: var(--ink); }
+  .canvas-tabs button.active {
+    color: var(--accent);
+    background: var(--bg);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .canvas-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+    padding: 20px;
+  }
+  .canvas-stage {
+    position: relative;
+    max-width: 100%;
+    max-height: 100%;
+    border: 1px solid var(--line-bright);
+    background:
+      linear-gradient(45deg, var(--panel-2) 25%, transparent 25%),
+      linear-gradient(-45deg, var(--panel-2) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--panel-2) 75%),
+      linear-gradient(-45deg, transparent 75%, var(--panel-2) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
+  canvas {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 200px);
+  }
+  /* Overlay canvas for drawing watermark rect */
+  #overlayCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    cursor: crosshair;
+    pointer-events: none;
+  }
+  #overlayCanvas.active { pointer-events: auto; }
+  .empty-state {
+    color: var(--ink-dim);
+    text-align: center;
+    padding: 60px 20px;
+    border: 2px dashed var(--line-bright);
+    border-radius: 0;
+    width: 80%;
+    max-width: 400px;
+  }
+  .empty-state .icon {
+    font-size: 48px;
+    color: var(--accent-dim);
+    margin-bottom: 12px;
+    font-family: 'Bebas Neue';
+    letter-spacing: 2px;
+  }
+
+  /* Panel sections */
+  .section {
+    margin-bottom: 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .section:last-child { border-bottom: none; }
+  .section-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--accent);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-label::before {
+    content: '';
+    display: inline-block;
+    width: 16px;
+    height: 1px;
+    background: var(--accent);
+  }
+  .section-num {
+    color: var(--ink-dim);
+    font-size: 10px;
+  }
+  label.field {
+    display: block;
+    margin-bottom: 12px;
+  }
+  label.field span.field-label {
+    display: flex;
+    justify-content: space-between;
+    color: var(--ink-dim);
+    font-size: 11px;
+    margin-bottom: 4px;
+  }
+  label.field span.field-value {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  input[type="file"] { display: none; }
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 3px;
+    background: var(--line-bright);
+    outline: none;
+    border-radius: 0;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    background: var(--accent);
+    border-radius: 0;
+    cursor: pointer;
+    border: 1px solid var(--bg);
+    transition: transform 0.1s;
+  }
+  input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px;
+    background: var(--accent);
+    border-radius: 0;
+    cursor: pointer;
+    border: 1px solid var(--bg);
+  }
+  input[type="number"], input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--line-bright);
+    color: var(--ink);
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  input[type="number"]:focus, input[type="text"]:focus {
+    border-color: var(--accent);
+  }
+  /* Custom checkbox */
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    margin-bottom: 10px;
+    user-select: none;
+  }
+  label.check input[type="checkbox"] {
+    appearance: none;
+    width: 16px; height: 16px;
+    background: var(--bg);
+    border: 1px solid var(--line-bright);
+    cursor: pointer;
+    position: relative;
+    flex-shrink: 0;
+  }
+  label.check input[type="checkbox"]:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  label.check input[type="checkbox"]:checked::after {
+    content: '✓';
+    position: absolute;
+    top: -3px; left: 2px;
+    color: var(--bg);
+    font-weight: 900;
+    font-size: 14px;
+  }
+  label.check span { font-size: 12px; }
+  .check-desc {
+    margin-left: 26px;
+    font-size: 10px;
+    color: var(--ink-dim);
+    line-height: 1.5;
+    margin-bottom: 12px;
+  }
+  /* Buttons */
+  button.btn {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--line-bright);
+    color: var(--ink);
+    padding: 12px;
+    font-family: inherit;
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.15s;
+    margin-bottom: 8px;
+  }
+  button.btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.btn.primary {
+    background: var(--accent);
+    color: var(--bg);
+    border-color: var(--accent);
+    font-weight: 700;
+  }
+  button.btn.primary:hover {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+  button.btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  button.btn:disabled:hover {
+    border-color: var(--line-bright);
+    color: var(--ink);
+  }
+  /* Stats display */
+  .stats {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    padding: 12px;
+    margin-top: 10px;
+  }
+  .stats .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 11px;
+  }
+  .stats .row .key { color: var(--ink-dim); }
+  .stats .row .val { color: var(--ink); font-weight: 700; }
+  .stats .row .val.accent { color: var(--accent); }
+  /* Pipeline status */
+  .pipeline-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 11px;
+    color: var(--ink-dim);
+  }
+  .pipeline-step::before {
+    content: '○';
+    color: var(--ink-dim);
+  }
+  .pipeline-step.done { color: var(--ok); }
+  .pipeline-step.done::before { content: '●'; color: var(--ok); }
+  .pipeline-step.active { color: var(--accent); }
+  .pipeline-step.active::before { content: '◐'; color: var(--accent); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .pipeline-step.error { color: var(--error); }
+  .pipeline-step.error::before { content: '✕'; color: var(--error); }
+  /* Help tip */
+  .tip {
+    background: rgba(0, 212, 255, 0.05);
+    border-left: 2px solid var(--accent);
+    padding: 8px 10px;
+    font-size: 10px;
+    color: var(--ink-dim);
+    line-height: 1.5;
+    margin-top: 8px;
+  }
+  .tip strong { color: var(--accent); display: block; margin-bottom: 2px; letter-spacing: 1px; font-size: 9px; }
+  /* Drop zone */
+  .drop-zone {
+    border: 2px dashed var(--line-bright);
+    padding: 24px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s;
+    font-size: 11px;
+    color: var(--ink-dim);
+    letter-spacing: 1px;
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(0, 212, 255, 0.03);
+  }
+  .drop-zone strong {
+    display: block;
+    font-family: 'Bebas Neue';
+    font-size: 18px;
+    letter-spacing: 2px;
+    color: var(--ink);
+    margin-bottom: 4px;
+  }
+  /* Loading state */
+  .processing {
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 14, 20, 0.85);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+    z-index: 10;
+    pointer-events: none;
+  }
+  .processing.active { display: flex; }
+  .processing .bar {
+    width: 200px;
+    height: 2px;
+    background: var(--line-bright);
+    overflow: hidden;
+    position: relative;
+  }
+  .processing .bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--accent);
+    animation: slide 1.2s ease-in-out infinite;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  .processing .msg {
+    color: var(--accent);
+    font-size: 11px;
+    letter-spacing: 2px;
+  }
+  /* Footer */
+  footer {
+    grid-column: 1 / -1;
+    padding: 12px 32px;
+    border-top: 1px solid var(--line);
+    color: var(--ink-dim);
+    font-size: 10px;
+    letter-spacing: 1px;
+    display: flex;
+    justify-content: space-between;
+  }
+  /* Mobile */
+  @media (max-width: 1024px) {
+    .layout { grid-template-columns: 1fr; }
+    .panel { border-right: none; border-bottom: 1px solid var(--line); }
+    .panel:last-child { border-left: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>SILHOUETTE<span class="accent">.DXF</span></h1>
+  <div class="meta">v1.0 · IMAGE → CNC PROFILE TRACER · INCH UNITS</div>
+</header>
+
+<div class="layout">
+
+  <!-- LEFT PANEL: INPUT & PIPELINE -->
+  <aside class="panel">
+
+    <div class="section">
+      <div class="section-label">01 · Input</div>
+      <div class="drop-zone" id="dropZone">
+        <strong>UPLOAD IMAGE</strong>
+        Drop or click to select<br>
+        JPG · PNG · WEBP · with clean background
+      </div>
+      <input type="file" id="fileInput" accept="image/*">
+    </div>
+
+    <div class="section">
+      <div class="section-label">02 · Background</div>
+      <label class="check">
+        <input type="checkbox" id="autoBackground" checked>
+        <span>Auto-detect background</span>
+      </label>
+      <div class="check-desc">Reads alpha channel for transparent PNG/WEBP, samples corners for solid backgrounds.</div>
+
+      <label class="field">
+        <span class="field-label">Threshold <span class="field-value" id="thresholdVal">230</span></span>
+        <input type="range" id="threshold" min="50" max="250" value="230">
+      </label>
+      <div class="tip"><strong>HINT</strong>Lower if background bleeds into the silhouette. Raise to capture light highlights/bevels.</div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">03 · Cleanup</div>
+      <label class="check">
+        <input type="checkbox" id="colorFilter">
+        <span>Remove colored watermarks</span>
+      </label>
+      <div class="check-desc">Drops any pixel that isn't grayscale (R/G/B all close). Catches tan, pink, blue logos. <strong style="color:var(--warning)">May fragment subjects with colored markings</strong> — leave off unless you see a colored watermark.</div>
+
+      <label class="check">
+        <input type="checkbox" id="rectMode">
+        <span>Manual watermark rectangle</span>
+      </label>
+      <div class="check-desc">Click "Draw Rect" on canvas, drag over the watermark to whiten it.</div>
+      <button class="btn" id="drawRectBtn" disabled>DRAW RECT</button>
+      <button class="btn" id="clearRectBtn" disabled>CLEAR RECT</button>
+
+      <label class="field" style="margin-top:14px;">
+        <span class="field-label">Closing iterations <span class="field-value" id="closingVal">2</span></span>
+        <input type="range" id="closing" min="0" max="20" value="2">
+      </label>
+      <div class="tip"><strong>HINT</strong>Bridges thin gaps where polished edges/highlights split the silhouette. Increase if you see inner loops in the trace.</div>
+
+      <label class="check" style="margin-top:14px;">
+        <input type="checkbox" id="fragmentRemoval">
+        <span>Drop disconnected fragments</span>
+      </label>
+      <div class="check-desc">Erodes mask to disconnect dangling watermark blobs, keeps largest piece, restores shape.</div>
+    </div>
+
+  </aside>
+
+  <!-- CENTER: CANVAS PREVIEW -->
+  <main class="canvas-area">
+    <div class="canvas-tabs">
+      <button data-tab="source" class="active">01 SOURCE</button>
+      <button data-tab="mask">02 MASK</button>
+      <button data-tab="trace">03 TRACE</button>
+    </div>
+    <div class="canvas-wrap">
+      <div id="emptyState" class="empty-state">
+        <div class="icon">⌗</div>
+        Awaiting image input.<br>
+        Upload a product photo to begin.
+      </div>
+      <div class="canvas-stage" id="canvasStage" style="display:none;">
+        <canvas id="mainCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+        <div class="processing" id="processing">
+          <div class="msg">PROCESSING</div>
+          <div class="bar"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- RIGHT PANEL: OUTPUT -->
+  <aside class="panel">
+
+    <div class="section">
+      <div class="section-label">04 · Orientation</div>
+      <label class="check">
+        <input type="checkbox" id="rotateUpright" checked>
+        <span>Rotate to vertical</span>
+      </label>
+      <div class="check-desc">Aligns longest axis (handle) with Y. Auto-flips so wider end (head) is on top.</div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">05 · Scale</div>
+      <label class="field">
+        <span class="field-label">Overall length (inches)</span>
+        <input type="number" id="targetOAL" value="17" min="0.1" step="0.1">
+      </label>
+      <div class="tip"><strong>HINT</strong>Cold Steel Trail Boss ~17", camp hatchet ~14", tactical hatchet ~11".</div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">06 · Smoothing</div>
+      <label class="field">
+        <span class="field-label">Simplify (px) <span class="field-value" id="rdpVal">1.5</span></span>
+        <input type="range" id="rdpEpsilon" min="0.5" max="6" step="0.1" value="1.5">
+      </label>
+      <div class="tip"><strong>HINT</strong>Higher = fewer points, blockier shape. Lower = more detail, larger DXF.</div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">07 · Output</div>
+      <button class="btn primary" id="downloadBtn" disabled>↓ DOWNLOAD .DXF</button>
+      <div class="stats" id="stats" style="display:none;">
+        <div class="row"><span class="key">VERTICES</span><span class="val accent" id="statVerts">—</span></div>
+        <div class="row"><span class="key">OAL</span><span class="val" id="statOal">—</span></div>
+        <div class="row"><span class="key">WIDTH</span><span class="val" id="statWidth">—</span></div>
+        <div class="row"><span class="key">COMPONENTS</span><span class="val" id="statComps">—</span></div>
+        <div class="row"><span class="key">BACKGROUND</span><span class="val" id="statBg">—</span></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">Pipeline</div>
+      <div id="pipelineSteps">
+        <div class="pipeline-step" data-step="load">Load image</div>
+        <div class="pipeline-step" data-step="mask">Build mask</div>
+        <div class="pipeline-step" data-step="clean">Cleanup &amp; isolate</div>
+        <div class="pipeline-step" data-step="trace">Trace contour</div>
+        <div class="pipeline-step" data-step="simplify">Smooth &amp; simplify</div>
+        <div class="pipeline-step" data-step="transform">Rotate &amp; scale</div>
+        <div class="pipeline-step" data-step="dxf">Generate DXF</div>
+      </div>
+    </div>
+
+  </aside>
+
+</div>
+
+<footer>
+  <div>ALL PROCESSING LOCAL · NO UPLOADS · OUTPUT: SINGLE CLOSED LWPOLYLINE</div>
+  <div>UNITS: INCHES · LAYER: OUTLINE · DXF R2010</div>
+</footer>
+
+<script>
+/* ============================================================
+   STATE
+   ============================================================ */
+const state = {
+  sourceImg: null,        // HTMLImageElement
+  sourceData: null,       // ImageData of source
+  mask: null,             // Uint8Array of 0/1
+  isolatedMask: null,     // After isolation
+  contour: null,          // Array of [x,y] in source-image pixels (y-down)
+  finalPoints: null,      // Array of [x,y] in inches (y-up, scaled)
+  watermarkRect: null,    // {x0,y0,x1,y1} in source-image pixels
+  bgInfo: null,           // {mode, brightness, type}
+  componentCount: 0,
+};
+
+/* ============================================================
+   IMAGE LOADING
+   ============================================================ */
+const fileInput = document.getElementById('fileInput');
+const dropZone = document.getElementById('dropZone');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', (e) => {
+  if (e.target.files[0]) loadFile(e.target.files[0]);
+});
+
+function loadFile(file) {
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      state.sourceImg = img;
+
+      // Draw to a canvas to get ImageData. Cap size for performance.
+      const MAX_DIM = 2000;
+      let w = img.naturalWidth, h = img.naturalHeight;
+      if (Math.max(w, h) > MAX_DIM) {
+        const scale = MAX_DIM / Math.max(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      state.sourceData = ctx.getImageData(0, 0, w, h);
+
+      document.getElementById('emptyState').style.display = 'none';
+      document.getElementById('canvasStage').style.display = 'block';
+      document.getElementById('drawRectBtn').disabled = false;
+      document.getElementById('clearRectBtn').disabled = false;
+
+      // Reset watermark rect on new image
+      state.watermarkRect = null;
+
+      switchTab('source');
+      runPipeline();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+/* ============================================================
+   PIPELINE
+   ============================================================ */
+function setStep(name, status) {
+  document.querySelectorAll('.pipeline-step').forEach(el => {
+    if (el.dataset.step === name) {
+      el.className = 'pipeline-step ' + status;
+    }
+  });
+}
+function resetSteps() {
+  document.querySelectorAll('.pipeline-step').forEach(el => el.className = 'pipeline-step');
+}
+
+let runId = 0;
+async function runPipeline() {
+  if (!state.sourceData) return;
+  const myRun = ++runId;
+  document.getElementById('processing').classList.add('active');
+  resetSteps();
+
+  // Yield to browser so spinner shows
+  await new Promise(r => setTimeout(r, 10));
+  if (myRun !== runId) return;
+
+  try {
+    setStep('load', 'done');
+
+    /* --- 02 BUILD MASK ---
+       ROADBLOCK 1: RGBA images use alpha as silhouette
+       ROADBLOCK 2: Auto-detect background brightness from corners
+       ROADBLOCK 3: Color-filter watermarks
+       ROADBLOCK 3': Manual watermark rect
+    */
+    setStep('mask', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    const maskResult = buildMask(state.sourceData, {
+      autoBg: document.getElementById('autoBackground').checked,
+      threshold: parseInt(document.getElementById('threshold').value),
+      colorFilter: document.getElementById('colorFilter').checked,
+      watermarkRect: state.watermarkRect,
+    });
+    state.mask = maskResult.mask;
+    state.bgInfo = maskResult.info;
+    setStep('mask', 'done');
+
+    /* --- 03 CLEANUP & ISOLATE ---
+       ROADBLOCK 4: Closing to bridge highlight gaps
+       ROADBLOCK 5: Erode-largest-dilate to drop fragments
+       ROADBLOCK 6: Pick component at image center
+    */
+    setStep('clean', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    const isoResult = isolateSubject(state.mask, state.sourceData.width, state.sourceData.height, {
+      closingIters: parseInt(document.getElementById('closing').value),
+      fragmentRemoval: document.getElementById('fragmentRemoval').checked,
+    });
+    state.isolatedMask = isoResult.mask;
+    state.componentCount = isoResult.componentCount;
+    setStep('clean', 'done');
+
+    if (state.isolatedMask === null) {
+      throw new Error("No foreground detected. Try adjusting threshold.");
+    }
+
+    /* --- 04 TRACE CONTOUR --- */
+    setStep('trace', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    const contour = traceContour(state.isolatedMask, state.sourceData.width, state.sourceData.height);
+    if (!contour || contour.length < 10) throw new Error("Contour too small / empty.");
+    state.contour = contour;
+    setStep('trace', 'done');
+
+    /* --- 05 SMOOTH & SIMPLIFY --- */
+    setStep('simplify', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    let pts = smoothClosed(contour, 9);
+    pts = rdp(pts, parseFloat(document.getElementById('rdpEpsilon').value));
+    setStep('simplify', 'done');
+
+    /* --- 06 ROTATE & SCALE ---
+       ROADBLOCK 7: PCA to find dominant axis, rotate vertical, flip head-on-top
+       ROADBLOCK 8: Scale along true long axis
+    */
+    setStep('transform', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    // Note: at this stage points are in image coords (y-down). Flip Y so up is positive.
+    const h = state.sourceData.height;
+    let world = pts.map(p => [p[0], h - p[1]]);
+    if (document.getElementById('rotateUpright').checked) {
+      world = rotateUpright(world);
+    }
+    const target = parseFloat(document.getElementById('targetOAL').value) || 1;
+    world = scaleToOAL(world, target);
+    state.finalPoints = world;
+    setStep('transform', 'done');
+
+    /* --- 07 DXF --- */
+    setStep('dxf', 'active');
+    await new Promise(r => setTimeout(r, 10));
+    state.dxfText = buildDXF(world);
+    setStep('dxf', 'done');
+
+    // Render to current visible tab and update stats
+    renderActiveTab();
+    updateStats();
+    document.getElementById('downloadBtn').disabled = false;
+    document.getElementById('stats').style.display = 'block';
+  } catch (err) {
+    console.error(err);
+    document.querySelectorAll('.pipeline-step.active').forEach(el => el.className = 'pipeline-step error');
+    alert(err.message);
+  } finally {
+    document.getElementById('processing').classList.remove('active');
+  }
+}
+
+/* ============================================================
+   PIPELINE STEPS — pure JS
+   ============================================================ */
+
+/* ---------- BUILD MASK ---------- */
+function buildMask(imgData, opts) {
+  const { data, width, height } = imgData;
+  const n = width * height;
+  const mask = new Uint8Array(n);
+  const info = { width, height };
+
+  // ROADBLOCK 1: Detect if image has alpha (any transparent pixel)
+  // We check the corners — if all 4 corners have alpha 0, use alpha as mask.
+  const cornerIdx = [0, width - 1, (height - 1) * width, height * width - 1];
+  const cornerAlphas = cornerIdx.map(i => data[i * 4 + 3]);
+  const isRGBA = cornerAlphas.every(a => a < 32);
+
+  if (isRGBA && opts.autoBg) {
+    // Use alpha channel
+    for (let i = 0; i < n; i++) {
+      mask[i] = data[i * 4 + 3] > 128 ? 1 : 0;
+    }
+    info.bgType = 'transparent';
+    info.bgValue = 'alpha channel';
+  } else {
+    // ROADBLOCK 2: Sample corners for brightness
+    const cornerGrays = cornerIdx.map(i => {
+      const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+      return 0.299 * r + 0.587 * g + 0.114 * b;
+    });
+    const bgBrightness = cornerGrays.reduce((a, b) => a + b, 0) / 4;
+    info.bgType = bgBrightness > 200 ? 'light' : (bgBrightness < 60 ? 'dark' : 'medium');
+    info.bgValue = bgBrightness.toFixed(0);
+
+    const threshold = opts.threshold;
+    if (bgBrightness > 200) {
+      // Light background: foreground is darker than threshold
+      for (let i = 0; i < n; i++) {
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        mask[i] = gray < threshold ? 1 : 0;
+      }
+    } else {
+      // Dark background: foreground is lighter
+      for (let i = 0; i < n; i++) {
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        mask[i] = gray > (255 - threshold) ? 1 : 0;
+      }
+    }
+
+    // ROADBLOCK 3: Color filter — drop non-neutral (colored watermark) pixels
+    if (opts.colorFilter) {
+      let removed = 0;
+      for (let i = 0; i < n; i++) {
+        if (!mask[i]) continue;
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        if (maxC - minC > 20) {
+          mask[i] = 0;
+          removed++;
+        }
+      }
+      info.colorFilterRemoved = removed;
+    }
+  }
+
+  // ROADBLOCK 3': Manual watermark rectangle
+  if (opts.watermarkRect) {
+    const { x0, y0, x1, y1 } = opts.watermarkRect;
+    const xa = Math.max(0, Math.floor(Math.min(x0, x1)));
+    const xb = Math.min(width, Math.ceil(Math.max(x0, x1)));
+    const ya = Math.max(0, Math.floor(Math.min(y0, y1)));
+    const yb = Math.min(height, Math.ceil(Math.max(y0, y1)));
+    for (let y = ya; y < yb; y++) {
+      for (let x = xa; x < xb; x++) {
+        mask[y * width + x] = 0;
+      }
+    }
+  }
+
+  // Fill holes (foreground regions enclosed by background)
+  fillHoles(mask, width, height);
+  return { mask, info };
+}
+
+/* ---------- FILL HOLES ---------- */
+/* Flood-fill background from edges, anything not reached is a hole → set to 1 */
+function fillHoles(mask, w, h) {
+  const visited = new Uint8Array(mask.length);
+  const stack = [];
+  // Seed all border background pixels
+  for (let x = 0; x < w; x++) {
+    if (!mask[x]) { stack.push(x); visited[x] = 1; }
+    const bot = (h - 1) * w + x;
+    if (!mask[bot]) { stack.push(bot); visited[bot] = 1; }
+  }
+  for (let y = 0; y < h; y++) {
+    const left = y * w;
+    const right = y * w + w - 1;
+    if (!mask[left]) { stack.push(left); visited[left] = 1; }
+    if (!mask[right]) { stack.push(right); visited[right] = 1; }
+  }
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % w, y = (i / w) | 0;
+    const nbrs = [
+      x > 0 ? i - 1 : -1,
+      x < w - 1 ? i + 1 : -1,
+      y > 0 ? i - w : -1,
+      y < h - 1 ? i + w : -1,
+    ];
+    for (const ni of nbrs) {
+      if (ni < 0 || visited[ni] || mask[ni]) continue;
+      visited[ni] = 1;
+      stack.push(ni);
+    }
+  }
+  // Anything not visited and not foreground is a hole → fill
+  for (let i = 0; i < mask.length; i++) {
+    if (!visited[i] && !mask[i]) mask[i] = 1;
+  }
+}
+
+/* ---------- MORPHOLOGY ----------
+   Binary dilation/erosion using a 3x3 kernel, N iterations.
+*/
+function dilate(mask, w, h, iters) {
+  let cur = mask;
+  for (let it = 0; it < iters; it++) {
+    const next = new Uint8Array(cur.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (cur[i]) { next[i] = 1; continue; }
+        // Set if any 4-neighbor is set (faster than 8-neighbor, similar effect)
+        if (
+          (x > 0 && cur[i - 1]) ||
+          (x < w - 1 && cur[i + 1]) ||
+          (y > 0 && cur[i - w]) ||
+          (y < h - 1 && cur[i + w])
+        ) next[i] = 1;
+      }
+    }
+    cur = next;
+  }
+  return cur;
+}
+function erode(mask, w, h, iters) {
+  let cur = mask;
+  for (let it = 0; it < iters; it++) {
+    const next = new Uint8Array(cur.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!cur[i]) continue;
+        // Unset if any 4-neighbor is unset
+        if (
+          x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+          !cur[i - 1] || !cur[i + 1] || !cur[i - w] || !cur[i + w]
+        ) {
+          next[i] = 0;
+        } else {
+          next[i] = 1;
+        }
+      }
+    }
+    cur = next;
+  }
+  return cur;
+}
+function closing(mask, w, h, iters) {
+  return erode(dilate(mask, w, h, iters), w, h, iters);
+}
+
+/* ---------- ISOLATE SUBJECT ---------- */
+function isolateSubject(mask, w, h, opts) {
+  const info = {};
+  let m = mask;
+
+  // ROADBLOCK 4: Closing bridges thin gaps (polished bevels, highlights)
+  if (opts.closingIters > 0) {
+    m = closing(m, w, h, opts.closingIters);
+    fillHoles(m, w, h);
+  }
+
+  // Connected component labeling
+  const labels = new Int32Array(m.length);
+  let nextLabel = 1;
+  const sizes = [0];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!m[i] || labels[i]) continue;
+      // BFS
+      const lbl = nextLabel++;
+      sizes.push(0);
+      const queue = [i];
+      labels[i] = lbl;
+      let qh = 0;
+      while (qh < queue.length) {
+        const j = queue[qh++];
+        sizes[lbl]++;
+        const jx = j % w, jy = (j / w) | 0;
+        const nbrs = [
+          jx > 0 ? j - 1 : -1,
+          jx < w - 1 ? j + 1 : -1,
+          jy > 0 ? j - w : -1,
+          jy < h - 1 ? j + w : -1,
+        ];
+        for (const nj of nbrs) {
+          if (nj < 0 || labels[nj] || !m[nj]) continue;
+          labels[nj] = lbl;
+          queue.push(nj);
+        }
+      }
+    }
+  }
+  const nComps = nextLabel - 1;
+  info.componentCount = nComps;
+  if (nComps === 0) return { mask: null, componentCount: 0 };
+
+  // ROADBLOCK 6: Prefer component containing image center; fall back to largest.
+  const centerIdx = ((h >> 1) * w + (w >> 1));
+  let chosenLabel = labels[centerIdx];
+  if (chosenLabel === 0) {
+    // Find largest
+    let maxSize = 0;
+    for (let lbl = 1; lbl < sizes.length; lbl++) {
+      if (sizes[lbl] > maxSize) { maxSize = sizes[lbl]; chosenLabel = lbl; }
+    }
+  }
+
+  const out = new Uint8Array(m.length);
+  for (let i = 0; i < m.length; i++) {
+    if (labels[i] === chosenLabel) out[i] = 1;
+  }
+
+  // ROADBLOCK 5: Optional fragment removal — erode to disconnect dangling
+  // watermark pieces, label, keep largest, dilate back.
+  if (opts.fragmentRemoval) {
+    const eroded = erode(out, w, h, 5);
+    // Label the eroded mask, keep largest
+    const labels2 = new Int32Array(eroded.length);
+    let nl = 1;
+    const sizes2 = [0];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!eroded[i] || labels2[i]) continue;
+        const lbl = nl++;
+        sizes2.push(0);
+        const q = [i];
+        labels2[i] = lbl;
+        let qh = 0;
+        while (qh < q.length) {
+          const j = q[qh++];
+          sizes2[lbl]++;
+          const jx = j % w, jy = (j / w) | 0;
+          const nbrs = [
+            jx > 0 ? j - 1 : -1, jx < w - 1 ? j + 1 : -1,
+            jy > 0 ? j - w : -1, jy < h - 1 ? j + w : -1,
+          ];
+          for (const nj of nbrs) {
+            if (nj < 0 || labels2[nj] || !eroded[nj]) continue;
+            labels2[nj] = lbl;
+            q.push(nj);
+          }
+        }
+      }
+    }
+    let largestLbl = 1, largestSize = 0;
+    for (let lbl = 1; lbl < sizes2.length; lbl++) {
+      if (sizes2[lbl] > largestSize) { largestSize = sizes2[lbl]; largestLbl = lbl; }
+    }
+    const core = new Uint8Array(eroded.length);
+    for (let i = 0; i < eroded.length; i++) if (labels2[i] === largestLbl) core[i] = 1;
+    const recovered = dilate(core, w, h, 5);
+    // Intersect with original isolated
+    for (let i = 0; i < out.length; i++) {
+      out[i] = (recovered[i] && out[i]) ? 1 : 0;
+    }
+    fillHoles(out, w, h);
+  }
+
+  return { mask: out, componentCount: nComps };
+}
+
+/* ---------- CONTOUR TRACING ----------
+   Moore-Neighbor tracing on a binary mask: returns outer boundary as
+   an ordered list of [x, y] pixel coordinates (y-down).
+*/
+function traceContour(mask, w, h) {
+  // Find a starting boundary pixel: scan rows for first foreground pixel
+  let start = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (mask[y * w + x]) { start = y * w + x; break; }
+    }
+    if (start >= 0) break;
+  }
+  if (start < 0) return [];
+
+  // Moore neighborhood. Direction indices: 0:W 1:NW 2:N 3:NE 4:E 5:SE 6:S 7:SW
+  const dx = [-1, -1, 0, 1, 1, 1, 0, -1];
+  const dy = [0, -1, -1, -1, 0, 1, 1, 1];
+
+  const result = [];
+  let cur = start;
+  let entryDir = 2;
+  const startEntryDir = entryDir;
+
+  const maxSteps = 8 * (w + h) + mask.length;
+  let steps = 0;
+  let hasMoved = false;
+  let startVisits = 0;
+
+  while (steps++ < maxSteps) {
+    const cx = cur % w, cy = (cur / w) | 0;
+    result.push([cx, cy]);
+
+    if (cur === start) {
+      startVisits++;
+      // After the first re-visit (the wrap-around), stop. Jacob's criterion
+      // requires matching entry direction but in practice some pathological
+      // boundaries never re-enter with the original direction; using "second
+      // visit" as a backstop is robust.
+      if (hasMoved && (entryDir === startEntryDir || startVisits > 1)) {
+        result.pop();
+        break;
+      }
+    }
+
+    let found = false;
+    for (let i = 0; i < 8; i++) {
+      const dir = (entryDir + 1 + i) & 7;
+      const nx = cx + dx[dir];
+      const ny = cy + dy[dir];
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const ni = ny * w + nx;
+      if (mask[ni]) {
+        entryDir = (dir + 4) & 7;
+        cur = ni;
+        found = true;
+        if (cur !== start) hasMoved = true;
+        break;
+      }
+    }
+    if (!found) break;
+  }
+
+  return result;
+}
+
+/* ---------- SMOOTHING (moving average on closed loop) ---------- */
+function smoothClosed(points, window) {
+  if (window < 3 || points.length < window) return points;
+  const n = points.length;
+  const pad = window >> 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let sx = 0, sy = 0;
+    for (let k = -pad; k <= pad; k++) {
+      const idx = ((i + k) % n + n) % n;
+      sx += points[idx][0];
+      sy += points[idx][1];
+    }
+    out.push([sx / window, sy / window]);
+  }
+  return out;
+}
+
+/* ---------- RDP SIMPLIFICATION (iterative, for stack safety) ---------- */
+function rdp(points, eps) {
+  if (points.length < 3) return points.slice();
+  const n = points.length;
+  const keep = new Uint8Array(n);
+  keep[0] = 1; keep[n - 1] = 1;
+  const stack = [[0, n - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    if (b - a < 2) continue;
+    // Find point with max perpendicular distance from line a-b
+    const [ax, ay] = points[a];
+    const [bx, by] = points[b];
+    const dx = bx - ax, dy = by - ay;
+    const lineLen = Math.hypot(dx, dy);
+    let maxD = 0, maxI = -1;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = points[i];
+      let d;
+      if (lineLen === 0) {
+        d = Math.hypot(px - ax, py - ay);
+      } else {
+        d = Math.abs(dy * px - dx * py + bx * ay - by * ax) / lineLen;
+      }
+      if (d > maxD) { maxD = d; maxI = i; }
+    }
+    if (maxD > eps && maxI >= 0) {
+      keep[maxI] = 1;
+      stack.push([a, maxI]);
+      stack.push([maxI, b]);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(points[i]);
+  return out;
+}
+
+/* ---------- ROTATE UPRIGHT ----------
+   ROADBLOCK 7: PCA to align dominant axis with Y, flip so wider end is on top.
+*/
+function rotateUpright(points) {
+  const n = points.length;
+  let cx = 0, cy = 0;
+  for (const [x, y] of points) { cx += x; cy += y; }
+  cx /= n; cy /= n;
+  // Covariance
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of points) {
+    const ex = x - cx, ey = y - cy;
+    sxx += ex * ex; syy += ey * ey; sxy += ex * ey;
+  }
+  sxx /= n; syy /= n; sxy /= n;
+  // Eigen-decompose 2x2 symmetric matrix [[sxx, sxy], [sxy, syy]]
+  const tr = sxx + syy;
+  const det = sxx * syy - sxy * sxy;
+  const disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+  const lambdaMax = tr / 2 + disc;
+  // Eigenvector for lambdaMax: [sxy, lambdaMax - sxx] (or [lambdaMax - syy, sxy])
+  let ax, ay;
+  if (Math.abs(sxy) > 1e-9) {
+    ax = lambdaMax - syy;
+    ay = sxy;
+  } else {
+    ax = sxx >= syy ? 1 : 0;
+    ay = sxx >= syy ? 0 : 1;
+  }
+  const aLen = Math.hypot(ax, ay) || 1;
+  ax /= aLen; ay /= aLen;
+  // Want to rotate this axis to point along +Y (angle = pi/2)
+  const theta = Math.atan2(ay, ax);
+  const rot = Math.PI / 2 - theta;
+  const c = Math.cos(rot), s = Math.sin(rot);
+  let rotated = points.map(([x, y]) => {
+    const ex = x - cx, ey = y - cy;
+    return [c * ex - s * ey, s * ex + c * ey];
+  });
+  // Check head on top: compare horizontal spread of top half vs bottom half
+  let minY = Infinity, maxY = -Infinity;
+  for (const [, y] of rotated) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  const midY = (minY + maxY) / 2;
+  let topMinX = Infinity, topMaxX = -Infinity, botMinX = Infinity, botMaxX = -Infinity;
+  for (const [x, y] of rotated) {
+    if (y > midY) { if (x < topMinX) topMinX = x; if (x > topMaxX) topMaxX = x; }
+    else          { if (x < botMinX) botMinX = x; if (x > botMaxX) botMaxX = x; }
+  }
+  if ((botMaxX - botMinX) > (topMaxX - topMinX)) {
+    // Flip vertically
+    rotated = rotated.map(([x, y]) => [x, -y]);
+  }
+  return rotated;
+}
+
+/* ---------- SCALE TO TARGET OAL ---------- */
+function scaleToOAL(points, targetIn) {
+  let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const oalPx = maxY - minY;
+  if (oalPx === 0) return points.slice();
+  const scale = targetIn / oalPx;
+  return points.map(([x, y]) => [(x - minX) * scale, (y - minY) * scale]);
+}
+
+/* ---------- DXF GENERATION ----------
+   Single closed LWPOLYLINE on layer OUTLINE, units = inches.
+   Includes AcDbEntity and AcDbPolyline subclass markers so strict
+   DXF parsers (Fusion 360, AutoCAD, ezdxf) accept the file.
+*/
+function buildDXF(points) {
+  const lines = [];
+  // Header
+  lines.push(
+    '0', 'SECTION', '2', 'HEADER',
+    '9', '$ACADVER', '1', 'AC1024',     // AutoCAD 2010
+    '9', '$INSUNITS', '70', '1',        // 1 = inches
+    '0', 'ENDSEC'
+  );
+  // Tables (LAYER table is required for strict parsers)
+  lines.push(
+    '0', 'SECTION', '2', 'TABLES',
+    '0', 'TABLE', '2', 'LAYER', '5', '2', '100', 'AcDbSymbolTable', '70', '1',
+    '0', 'LAYER', '5', '10', '100', 'AcDbSymbolTableRecord',
+    '100', 'AcDbLayerTableRecord', '2', 'OUTLINE', '70', '0',
+    '62', '7', '6', 'CONTINUOUS',
+    '0', 'ENDTAB',
+    '0', 'ENDSEC'
+  );
+  // Blocks (empty but section required)
+  lines.push('0', 'SECTION', '2', 'BLOCKS', '0', 'ENDSEC');
+  // Entities
+  lines.push(
+    '0', 'SECTION', '2', 'ENTITIES',
+    '0', 'LWPOLYLINE',
+    '5', '100',                   // handle
+    '100', 'AcDbEntity',          // entity subclass marker
+    '8', 'OUTLINE',               // layer
+    '100', 'AcDbPolyline',        // polyline subclass marker
+    '90', String(points.length),  // vertex count
+    '70', '1'                     // closed flag
+  );
+  for (const [x, y] of points) {
+    lines.push('10', x.toFixed(6), '20', y.toFixed(6));
+  }
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+  return lines.join('\n');
+}
+
+/* ============================================================
+   RENDERING
+   ============================================================ */
+let activeTab = 'source';
+document.querySelectorAll('.canvas-tabs button').forEach(btn => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.canvas-tabs button').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  renderActiveTab();
+}
+
+function renderActiveTab() {
+  const c = document.getElementById('mainCanvas');
+  if (activeTab === 'source') renderSource(c);
+  else if (activeTab === 'mask') renderMask(c);
+  else if (activeTab === 'trace') renderTrace(c);
+  syncOverlayCanvas();
+}
+
+function fitCanvas(c, srcW, srcH) {
+  const wrap = document.querySelector('.canvas-wrap');
+  const maxW = wrap.clientWidth - 80;
+  const maxH = wrap.clientHeight - 60;
+  let scale = Math.min(maxW / srcW, maxH / srcH, 1);
+  c.width = Math.round(srcW * scale);
+  c.height = Math.round(srcH * scale);
+  return scale;
+}
+
+function renderSource(c) {
+  if (!state.sourceData) return;
+  const { width, height } = state.sourceData;
+  fitCanvas(c, width, height);
+  const ctx = c.getContext('2d');
+  // Draw the source image (use original image element for crispness)
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  // Build an offscreen of the captured ImageData and draw scaled
+  const tmp = document.createElement('canvas');
+  tmp.width = width; tmp.height = height;
+  tmp.getContext('2d').putImageData(state.sourceData, 0, 0);
+  ctx.drawImage(tmp, 0, 0, c.width, c.height);
+
+  // Draw watermark rect if set
+  if (state.watermarkRect) {
+    const scale = c.width / width;
+    const { x0, y0, x1, y1 } = state.watermarkRect;
+    ctx.strokeStyle = '#ff5566';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+    ctx.setLineDash([]);
+  }
+}
+
+function renderMask(c) {
+  if (!state.isolatedMask) return;
+  const w = state.sourceData.width, h = state.sourceData.height;
+  fitCanvas(c, w, h);
+  const ctx = c.getContext('2d');
+  // Build mask ImageData
+  const tmp = document.createElement('canvas');
+  tmp.width = w; tmp.height = h;
+  const tctx = tmp.getContext('2d');
+  const imgData = tctx.createImageData(w, h);
+  for (let i = 0; i < state.isolatedMask.length; i++) {
+    const v = state.isolatedMask[i] ? 255 : 20;
+    imgData.data[i * 4] = v;
+    imgData.data[i * 4 + 1] = v;
+    imgData.data[i * 4 + 2] = v;
+    imgData.data[i * 4 + 3] = 255;
+  }
+  tctx.putImageData(imgData, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, 0, 0, c.width, c.height);
+}
+
+function renderTrace(c) {
+  if (!state.finalPoints) return;
+  const pts = state.finalPoints;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const w = maxX - minX, h = maxY - minY;
+  const wrap = document.querySelector('.canvas-wrap');
+  const maxW = wrap.clientWidth - 100;
+  const maxH = wrap.clientHeight - 60;
+  const scale = Math.min(maxW / w, maxH / h) * 0.92;
+  c.width = Math.round(w * scale + 40);
+  c.height = Math.round(h * scale + 40);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0a0e14';
+  ctx.fillRect(0, 0, c.width, c.height);
+  // Grid
+  ctx.strokeStyle = '#1f2a3a';
+  ctx.lineWidth = 1;
+  const gridIn = 1; // 1-inch grid
+  for (let i = 0; i <= Math.ceil(maxX); i += gridIn) {
+    const px = 20 + (i - minX) * scale;
+    ctx.beginPath();
+    ctx.moveTo(px, 20);
+    ctx.lineTo(px, c.height - 20);
+    ctx.stroke();
+  }
+  for (let i = 0; i <= Math.ceil(maxY); i += gridIn) {
+    const py = c.height - 20 - (i - minY) * scale;
+    ctx.beginPath();
+    ctx.moveTo(20, py);
+    ctx.lineTo(c.width - 20, py);
+    ctx.stroke();
+  }
+  // Outline
+  ctx.strokeStyle = '#00d4ff';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    const px = 20 + (x - minX) * scale;
+    const py = c.height - 20 - (y - minY) * scale;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  // Labels
+  ctx.fillStyle = '#6b7c93';
+  ctx.font = '11px JetBrains Mono';
+  ctx.fillText(`${(maxX - minX).toFixed(2)}" × ${(maxY - minY).toFixed(2)}"`, 24, 16);
+  ctx.fillText(`${pts.length} pts`, c.width - 80, c.height - 8);
+}
+
+function updateStats() {
+  document.getElementById('statVerts').textContent = state.finalPoints.length;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of state.finalPoints) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  document.getElementById('statOal').textContent = (maxY - minY).toFixed(2) + '"';
+  document.getElementById('statWidth').textContent = (maxX - minX).toFixed(2) + '"';
+  document.getElementById('statComps').textContent = state.componentCount;
+  document.getElementById('statBg').textContent = state.bgInfo.bgType;
+}
+
+/* ============================================================
+   WATERMARK RECT DRAWING
+   ============================================================ */
+let drawingRect = false;
+const overlayCanvas = document.getElementById('overlayCanvas');
+const drawRectBtn = document.getElementById('drawRectBtn');
+const clearRectBtn = document.getElementById('clearRectBtn');
+
+drawRectBtn.addEventListener('click', () => {
+  drawingRect = !drawingRect;
+  overlayCanvas.classList.toggle('active', drawingRect);
+  drawRectBtn.textContent = drawingRect ? 'CANCEL' : 'DRAW RECT';
+  drawRectBtn.style.color = drawingRect ? 'var(--warning)' : '';
+});
+clearRectBtn.addEventListener('click', () => {
+  state.watermarkRect = null;
+  if (overlayCanvas.getContext) {
+    overlayCanvas.getContext('2d').clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  }
+  runPipeline();
+});
+
+function syncOverlayCanvas() {
+  const main = document.getElementById('mainCanvas');
+  overlayCanvas.width = main.width;
+  overlayCanvas.height = main.height;
+  overlayCanvas.style.width = main.offsetWidth + 'px';
+  overlayCanvas.style.height = main.offsetHeight + 'px';
+  overlayCanvas.getContext('2d').clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+}
+
+let dragStart = null;
+overlayCanvas.addEventListener('mousedown', (e) => {
+  if (!drawingRect) return;
+  const r = overlayCanvas.getBoundingClientRect();
+  dragStart = [e.clientX - r.left, e.clientY - r.top];
+});
+overlayCanvas.addEventListener('mousemove', (e) => {
+  if (!drawingRect || !dragStart) return;
+  const r = overlayCanvas.getBoundingClientRect();
+  const cur = [e.clientX - r.left, e.clientY - r.top];
+  const ctx = overlayCanvas.getContext('2d');
+  ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  ctx.strokeStyle = '#ff5566';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  // Coordinates relative to overlay canvas (which may be scaled vs internal)
+  const scaleX = overlayCanvas.width / overlayCanvas.offsetWidth;
+  const scaleY = overlayCanvas.height / overlayCanvas.offsetHeight;
+  ctx.strokeRect(
+    dragStart[0] * scaleX, dragStart[1] * scaleY,
+    (cur[0] - dragStart[0]) * scaleX, (cur[1] - dragStart[1]) * scaleY
+  );
+  ctx.setLineDash([]);
+});
+overlayCanvas.addEventListener('mouseup', (e) => {
+  if (!drawingRect || !dragStart) return;
+  const r = overlayCanvas.getBoundingClientRect();
+  const cur = [e.clientX - r.left, e.clientY - r.top];
+  // Convert from display pixels to source image pixels
+  const main = document.getElementById('mainCanvas');
+  const scaleX = state.sourceData.width / main.offsetWidth;
+  const scaleY = state.sourceData.height / main.offsetHeight;
+  state.watermarkRect = {
+    x0: Math.min(dragStart[0], cur[0]) * scaleX,
+    y0: Math.min(dragStart[1], cur[1]) * scaleY,
+    x1: Math.max(dragStart[0], cur[0]) * scaleX,
+    y1: Math.max(dragStart[1], cur[1]) * scaleY,
+  };
+  dragStart = null;
+  drawingRect = false;
+  overlayCanvas.classList.remove('active');
+  drawRectBtn.textContent = 'DRAW RECT';
+  drawRectBtn.style.color = '';
+  runPipeline();
+});
+
+/* ============================================================
+   CONTROL BINDINGS
+   ============================================================ */
+const controls = [
+  { id: 'threshold', valId: 'thresholdVal' },
+  { id: 'closing', valId: 'closingVal' },
+  { id: 'rdpEpsilon', valId: 'rdpVal' },
+];
+let debounceTimer = null;
+function debounce(fn, ms) {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(fn, ms);
+}
+controls.forEach(c => {
+  const el = document.getElementById(c.id);
+  el.addEventListener('input', () => {
+    document.getElementById(c.valId).textContent = el.value;
+    debounce(() => { if (state.sourceData) runPipeline(); }, 200);
+  });
+});
+['autoBackground', 'colorFilter', 'fragmentRemoval', 'rotateUpright'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    if (state.sourceData) runPipeline();
+  });
+});
+document.getElementById('targetOAL').addEventListener('input', () => {
+  debounce(() => { if (state.sourceData) runPipeline(); }, 300);
+});
+
+/* ---------- DOWNLOAD ---------- */
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  if (!state.dxfText) return;
+  const blob = new Blob([state.dxfText], { type: 'application/dxf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'silhouette.dxf';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+/* ---------- RESIZE ---------- */
+window.addEventListener('resize', () => {
+  if (state.sourceData) renderActiveTab();
+});
+
+</script>
+
+</body>
+</html>
